@@ -1,0 +1,75 @@
+$schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
+type: pipeline
+display_name: people-split-sdk-v2
+experiment_name: demo
+description: >-
+  Split rows into two datasets in their existing order, 50/50 by default.
+
+settings:
+  default_compute: azureml:compute-cluster-1
+  default_datastore: azureml:workspaceblobstore
+  continue_on_step_failure: true
+
+inputs:
+  dataset:
+    type: mltable
+    path: azureml:people:1
+    mode: ro_mount
+  fraction: 0.5
+
+outputs:
+  results_dataset1:
+    type: mltable
+    mode: upload
+  results_dataset2:
+    type: mltable
+    mode: upload
+
+jobs:
+  split_data:
+    type: command
+    display_name: Split Data
+    inputs:
+      dataset: ${{parent.inputs.dataset}}
+      fraction: ${{parent.inputs.fraction}}
+    outputs:
+      results_dataset1: ${{parent.outputs.results_dataset1}}
+      results_dataset2: ${{parent.outputs.results_dataset2}}
+    environment:
+      image: mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu22.04:latest
+      conda_file: conda.yaml
+    command: |
+      python - "${{inputs.dataset}}" "${{outputs.results_dataset1}}" "${{outputs.results_dataset2}}" "${{inputs.fraction}}" <<'PY'
+      import sys
+      from pathlib import Path
+
+      import mltable
+
+      dataset, first_output, second_output, fraction = sys.argv[1:]
+      fraction = float(fraction)
+      if not 0 <= fraction <= 1:
+          raise ValueError("The split fraction must be between 0 and 1.")
+
+      frame = mltable.load(dataset).to_pandas_dataframe()
+      split_at = round(len(frame) * fraction)
+      for output, rows in (
+          (first_output, frame.iloc[:split_at]),
+          (second_output, frame.iloc[split_at:]),
+      ):
+          directory = Path(output)
+          directory.mkdir(parents=True, exist_ok=True)
+          rows.to_csv(directory / "data.csv", index=False)
+          (directory / "MLTable").write_text(
+              "paths:\n"
+              "  - file: ./data.csv\n"
+              "transformations:\n"
+              "  - read_delimited:\n"
+              "      delimiter: ','\n"
+              "      encoding: utf8\n"
+              "      header: all_files_same_headers\n"
+              "  - infer_column_types:\n"
+              "      sample_size: 10000\n",
+              encoding="utf-8",
+          )
+          print(f"{output}: {len(rows)} rows")
+      PY

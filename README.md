@@ -8,6 +8,15 @@ An [Agent Framework](https://github.com/microsoft/agent-framework) agent with **
 
 The agent uses `FoundryChatClient` from the Agent Framework and is served via `ResponsesHostServer`. Custom tools are defined with the `@tool` decorator — the model sees each function's signature and docstring and decides when to call them. See [main.py](src/agent-framework-agent-with-local-tools-responses/main.py) for the implementation.
 
+## MCP server source
+
+The [Azure ML MCP server](mlstudio-mcp-server/README.md) is included directly in
+`mlstudio-mcp-server` as regular tracked files, not a Git submodule. No submodule
+initialization is required. Its source was imported from
+[revision 520cb351](https://github.com/sbiryukov_microsoft/mlstudio-mcp-server/commit/520cb351d3b6b9ec3eadaf1d38dc62fc14b16c20).
+Make future MCP server changes in this repository. The hosted agent does not yet
+connect to this server.
+
 ## Option 1: Azure Developer CLI (`azd`)
 
 ### Prerequisites
