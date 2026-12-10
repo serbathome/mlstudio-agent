@@ -1,127 +1,178 @@
-# Agent with Local Tools (Responses Protocol)
+# Azure ML Agent with a Bundled MCP Server
 
-An [Agent Framework](https://github.com/microsoft/agent-framework) agent with **locally-defined Python tools** hosted on Microsoft Foundry using the **Responses protocol**. This sample shows how to define custom tools with the `@tool` decorator and register them with the agent so the model can call them during a conversation. A `get_weather` function is included as an example tool.
-
-> **When to use local tools vs. a toolbox:** Local `@tool` functions are the right choice for self-contained logic you own and run in-process. For tools you want to share across agents — web search, code interpreter, MCP servers, OpenAPI, and more — package them behind a [Foundry Toolbox](../04-foundry-toolbox/) instead, which adds a single managed MCP endpoint with centralized authentication and versioning. See the [Foundry Toolbox sample](../04-foundry-toolbox/) and the [toolbox documentation](https://learn.microsoft.com/azure/foundry/agents/how-to/tools/toolbox).
+A Microsoft Agent Framework agent hosted on Microsoft Foundry using the
+Responses protocol. The agent uses the Azure ML MCP server in this repository
+instead of locally defined Python tools.
 
 ## How it works
 
-The agent uses `FoundryChatClient` from the Agent Framework and is served via `ResponsesHostServer`. Custom tools are defined with the `@tool` decorator — the model sees each function's signature and docstring and decides when to call them. See [main.py](src/agent-framework-agent-with-local-tools-responses/main.py) for the implementation.
+The [agent](src/agent-framework-agent-with-local-tools-responses/main.py) uses
+`FoundryChatClient` and `ResponsesHostServer`. Its `MCPStdioTool` starts
+[`mlstudio-mcp-server/main.py`](mlstudio-mcp-server/main.py) as a child process
+inside the same container and discovers its Azure ML tools over stdio. The MCP
+server does not expose a network port. The hosting server manages the agent and
+MCP connection lifecycle.
 
-## MCP server source
+The host includes a compatibility adapter for the installed Responses SDK's
+100-item history window. It expands a truncated prefix to the nearest complete
+user turn, retaining function calls, their results, and approval decisions
+together. This avoids orphan tool-result errors during longer Inspector demos.
+It preserves the SDK-selected storage provider and tenant scope, does not
+replay tools, and does not change stored history. If the required items are
+missing or cannot be recovered within 10,000 items, it fails explicitly rather
+than dropping results or retrying operations.
 
-The [Azure ML MCP server](mlstudio-mcp-server/README.md) is included directly in
-`mlstudio-mcp-server` as regular tracked files, not a Git submodule. No submodule
-initialization is required. Its source was imported from
-[revision 520cb351](https://github.com/sbiryukov_microsoft/mlstudio-mcp-server/commit/520cb351d3b6b9ec3eadaf1d38dc62fc14b16c20).
-Make future MCP server changes in this repository. The hosted agent does not yet
-connect to this server.
+The agent and MCP server have separate locked Python environments because they
+use different MCP SDK major versions. The child process inherits the agent's
+environment, including workspace settings and Azure managed identity settings.
+Locally, both processes use `DefaultAzureCredential`; in Foundry, give the hosted
+agent's identity the Azure ML permissions needed for the tools it will use.
 
-## Option 1: Azure Developer CLI (`azd`)
+Tools cover workspace discovery, compute, components, data assets, pipelines,
+and a complete CPU linear-regression demonstration: synthetic data creation,
+training, held-out quality reporting, MLflow model registration, and online or
+batch publication. See the [MCP server documentation](mlstudio-mcp-server/README.md)
+for tool contracts and limits. Mutations and inference require tool approval as
+well as `confirm=true`; do not automatically retry submissions. Pipeline
+validation also requires approval because it can create anonymous assets.
 
-### Prerequisites
+## Local setup
 
-1. **Azure Developer CLI (`azd`)** — [Install azd](https://learn.microsoft.com/en-us/azure/developer/azure-developer-cli/install-azd)
-2. Install the AI agent extension:
-   ```bash
-   azd ext install microsoft.foundry
-   ```
-3. Authenticate:
-   ```bash
-   azd auth login
-   ```
+Install Python 3.13, [uv](https://docs.astral.sh/uv/getting-started/installation/)
+0.11.7 or later, and the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli).
+From the repository root, synchronize both environments:
 
-### Initialize the agent project
-
-No cloning required. Create a new folder and initialize from the manifest:
-
-```bash
-mkdir my-tools-agent && cd my-tools-agent
-
-azd ai agent init -m https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/hosted-agents/agent-framework/responses/02-tools/azure.yaml
+```powershell
+Push-Location mlstudio-mcp-server
+uv sync --frozen
+Pop-Location
+Push-Location src\agent-framework-agent-with-local-tools-responses
+uv sync --frozen
+Copy-Item .env.example .env
+Pop-Location
 ```
 
-Follow the prompts to configure your Foundry project and model deployment. If you don't have an existing Foundry project, `azd ai agent init` will guide you through creating one.
+Fill in the agent's `.env` file:
 
-### Provision Azure resources (if needed)
+| Variable | Value |
+| --- | --- |
+| `FOUNDRY_PROJECT_ENDPOINT` | Foundry project endpoint |
+| `AZURE_AI_MODEL_DEPLOYMENT_NAME` | Existing model deployment name |
+| `ML_MCP_AZURE_SUBSCRIPTION_ID` | Azure ML workspace subscription ID |
+| `ML_MCP_AZURE_RESOURCE_GROUP` | Azure ML workspace resource group |
+| `ML_MCP_AZURE_ML_WORKSPACE` | Azure ML workspace name |
 
-If you don't already have a Foundry project and model deployment:
+The agent forwards these settings to the child process. An existing MCP server
+`.env` can also be used for workspace settings when they are not set by the agent.
+Do not commit either `.env` file.
 
-```bash
-azd provision
+Sign in with `az login`, then start the agent:
+
+```powershell
+Push-Location src\agent-framework-agent-with-local-tools-responses
+uv run --no-sync python main.py
+Pop-Location
 ```
 
-### Run the agent locally
+The Responses server listens on `http://localhost:8088`. With the Foundry azd
+extension installed, invoke it from the repository root:
 
-```bash
-azd ai agent run
+```powershell
+azd ai agent invoke --local "List the approved Azure ML pipeline templates."
 ```
 
-The agent host will start on `http://localhost:8088`.
+Alternatively, after synchronizing both environments, start the agent and Agent
+Inspector from the repository root with `azd ai agent run`. Use `--no-client`
+only for terminal-only operation. The configured `startupCommand` uses the
+agent's Python environment for local development.
 
-### Invoke the local agent
+## Model lifecycle demo
 
-In a separate terminal, from the project directory:
+In Inspector, start with:
 
-```bash
-azd ai agent invoke --local "What is the weather in Seattle?"
+> Create a synthetic housing dataset and train a CPU linear regression to
+> predict price. Show held-out MAE, RMSE and R2 against a mean baseline, then
+> help me register and publish it. Ask before creating resources or spending
+> compute, and use unique demo resource names.
+
+The agent can use an existing CPU cluster or offer to create a one-node,
+scale-to-zero demo cluster. It submits fixed training code, not generated shell
+commands or arbitrary Python. Dataset inspection is limited to small CSV files;
+existing `people` MLTable assets are not inputs to this regression template.
+After evaluation, choose online, batch, or both. Online publication uses
+Entra authentication and includes a separate, approved traffic assignment and
+sample prediction. Batch publication creates a scoring job on the CPU cluster;
+the agent can report its predictions when it finishes.
+
+Training and deployment are asynchronous and can take several minutes,
+especially while the first environment image builds. A submitted operation is
+not proof that the resource is ready. Region/SKU availability, quota, network
+access, and Azure RBAC still apply. The identity needs workspace job/asset and
+endpoint/deployment permissions; deployment may also require resource-group
+ARM deployment permissions. Dataset inspection uses keyless Blob access and
+therefore needs Storage Blob Data Reader (or equivalent) on the source storage.
+
+**Costs:** online deployments keep charging while idle. After the demo, approve
+deletion of the online/batch endpoints and, once jobs finish, the demo compute.
+Batch endpoint deletion does not cancel already submitted jobs. Registered
+data/models and job artifacts remain and may incur storage charges.
+
+## Container deployment
+
+Install the [Azure Developer CLI](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd)
+and its Foundry extension, then authenticate with `azd auth login`.
+
+[`azure.yaml`](azure.yaml) uses container deployment with a remote ACR build,
+rather than code deployment, so both Python environments and the sibling MCP
+server source are included. The Docker build context is the repository root;
+the Dockerfile remains in the agent source directory. No local Docker engine
+is needed for remote builds. The azd environment must be provisioned for
+container hosting, including an Azure Container Registry.
+
+Set the three `ML_MCP_*` workspace variables and
+`AZURE_AI_MODEL_DEPLOYMENT_NAME` in the active azd environment before running
+`azd deploy`; the agent service forwards them into the container. Foundry
+provides `FOUNDRY_PROJECT_ENDPOINT` and the runtime identity. A developer's local
+Azure CLI login is not available inside the deployed container.
+
+See [Deploy a hosted agent](https://learn.microsoft.com/azure/foundry/agents/how-to/deploy-hosted-agent)
+for provisioning and deployment details. To build the image locally with Docker:
+
+```powershell
+docker build -f src\agent-framework-agent-with-local-tools-responses\Dockerfile .
 ```
 
-### Deploy to Foundry
+## Tests
 
-Once tested locally, deploy to Microsoft Foundry:
+After synchronizing both environments, run the agent integration tests from the
+agent source directory:
 
-```bash
-azd deploy
+```powershell
+uv run --no-sync python -m unittest discover -s tests -p "test_*.py"
 ```
 
-For the full deployment guide, see [Deploy a hosted agent](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/deploy-hosted-agent).
+They start the real MCP subprocess, discover tools, call the local template
+catalog, and check mutation confirmation without making Azure API calls. History
+tests cover the 100-item boundary, approvals, and incomplete/corrupt history. The MCP
+server's own isolated tests run from `mlstudio-mcp-server`:
 
-### Invoke the deployed agent
-
-```bash
-azd ai agent invoke "What is the weather in Seattle?"
+```powershell
+uv run --no-sync python -m unittest discover -s tests -p "test*tools.py"
 ```
 
-## Option 2: VS Code (Foundry Toolkit)
+To exercise actual local training, MLflow export/reload and prediction without
+calling Azure, install the optional test group in the server directory and run:
 
-### Prerequisites
+```powershell
+uv sync --frozen --group demo-test
+uv run --no-sync python -m unittest discover -s tests -p "test_*.py"
+```
 
-1. **VS Code** with the **[Foundry Toolkit](https://marketplace.visualstudio.com/items?itemName=ms-windows-ai-studio.windows-ai-studio)** extension installed.
-2. For debugging Python in VS Code, install the **[Python](https://marketplace.visualstudio.com/items?itemName=ms-python.python)** extension pack.
-3. **Python 3.13 or later** and [uv](https://docs.astral.sh/uv/getting-started/installation/) installed outside the project virtual environment.
+The training environment is separate from the MCP runtime; production/container
+startup does not install scikit-learn or MLflow into the server environment.
 
-### Set up the Python virtual environment
+## MCP source provenance
 
-- Create and synchronize the locked environment:
-
-  ```bash
-   uv sync --frozen
-  ```
-- Open the Command Palette (`Ctrl+Shift+P`), run **Python: Select Interpreter**, and select the `.venv` created by uv.
-
-### Run and debug the agent
-
-Press **F5** to start the agent. The agent starts and the **Agent Inspector** opens automatically. Chat with the agent in the Inspector.
-
-### Or run manually, then open the Inspector
-
-1. Set the required environment variables and sign in to Azure with the Azure CLI (`az login`).
-2. Start the agent: `uv run --no-sync python main.py` (listens on `http://localhost:8088`).
-3. Command Palette (`Ctrl+Shift+P`) → **Foundry Toolkit: Open Agent Inspector**, then send a message to test.
-
-### Deploy to Foundry
-
-1. Open the Command Palette (`Ctrl+Shift+P`) and run **Foundry Toolkit: Deploy Hosted Agent**. The extension opens a **Deploy Hosted Agent** wizard and reads `agent.yaml` to auto-populate settings.
-2. If prompted, complete **Foundry Project Setup** to select subscription and project.
-3. On the **Basics** tab, choose deployment method (**Code** or **Container**) and confirm the agent name.
-4. On **Review + Deploy**, confirm runtime details, pick **CPU and Memory** size, and click **Deploy**.
-5. After deployment, invoke the agent in the Agent Playground and stream live logs from the **Logs** tab.
-
-## Next steps
-
-- [Quickstart: Create a hosted agent](https://learn.microsoft.com/en-us/azure/foundry/agents/quickstarts/quickstart-hosted-agent) — end-to-end walkthrough using `azd`
-- [Tool catalog](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/tool-catalog) — browse available tools to extend your agent (Bing Search, Azure AI Search, file search, code interpreter, and more)
-- [Manage hosted agents](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/manage-hosted-agent) — monitor and manage deployed agents
-- [Basic agent](../01-basic/) — minimal agent with no tools
-- [Use Foundry Toolbox](../04-foundry-toolbox/) — sample with Azure Foundry Toolbox integration
+The MCP server is regular tracked source, not a Git submodule. It was originally
+imported from [revision 520cb351](https://github.com/sbiryukov_microsoft/mlstudio-mcp-server/commit/520cb351d3b6b9ec3eadaf1d38dc62fc14b16c20).
+Maintain future changes in this repository; no submodule initialization is needed.

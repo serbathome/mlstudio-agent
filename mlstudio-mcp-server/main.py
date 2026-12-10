@@ -11,20 +11,24 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 from dotenv import load_dotenv
 import yaml
+from demo_tools import DemoTools, MUTATING_TOOLS, READ_TOOLS
 
 load_dotenv()
 
 subscription_id = environ.get("ML_MCP_AZURE_SUBSCRIPTION_ID")
 resource_group = environ.get("ML_MCP_AZURE_RESOURCE_GROUP")
-workspace = environ.get("ML_MCP_AUZRE_ML_WORKSPACE")
+workspace = environ.get("ML_MCP_AZURE_ML_WORKSPACE")
 
 
 mcp = MCPServer("Azure-ML-MCP-Server")
 credential = DefaultAzureCredential()
 ml_client = MLClient(
-    credential, subscription_id, resource_group, workspace
+    credential, subscription_id, resource_group, workspace, show_progress=False
 )
 pipeline_templates = {"split_people": Path(__file__).with_name("job.yaml")}
+demo_tools = DemoTools(ml_client, credential, subscription_id, resource_group, workspace)
+for tool_name in (*READ_TOOLS, *MUTATING_TOOLS):
+    mcp.tool()(getattr(demo_tools, tool_name))
 
 
 def _check_limit(limit: int) -> None:
@@ -310,8 +314,5 @@ def cancel_job(job_name: str, confirm: bool = False) -> dict[str, str]:
     return {"name": job_name, "operation_status": operation.status()}
 
 
-
-
-
-
-
+if __name__ == "__main__":
+    mcp.run(transport="stdio")

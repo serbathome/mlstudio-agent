@@ -1,10 +1,19 @@
 import anyio
+import os
+from pathlib import Path
+import sys
 
 from mcp import Client
+from mcp.client.stdio import StdioServerParameters
 
 
 async def main() -> None:
-    async with Client("http://127.0.0.1:8000/mcp") as client:
+    server = StdioServerParameters(
+        command=sys.executable,
+        args=[str(Path(__file__).resolve().parents[1] / "main.py")],
+        env=dict(os.environ),
+    )
+    async with Client(server) as client:
         print(client.server_capabilities.model_dump(exclude_none=True))
 
 
