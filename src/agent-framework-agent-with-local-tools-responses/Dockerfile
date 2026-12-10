@@ -5,11 +5,16 @@ ENV PYTHONNOUSERSITE=1
 
 COPY --from=uv /uv /uvx /bin/
 
-WORKDIR /app/user_agent
-COPY pyproject.toml uv.lock uv.toml ./
+WORKDIR /app/mlstudio-mcp-server
+COPY mlstudio-mcp-server/pyproject.toml mlstudio-mcp-server/uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-COPY . .
+WORKDIR /app/src/agent-framework-agent-with-local-tools-responses
+COPY src/agent-framework-agent-with-local-tools-responses/pyproject.toml src/agent-framework-agent-with-local-tools-responses/uv.lock src/agent-framework-agent-with-local-tools-responses/uv.toml ./
+RUN uv sync --frozen --no-dev --no-install-project
+
+COPY mlstudio-mcp-server /app/mlstudio-mcp-server
+COPY src/agent-framework-agent-with-local-tools-responses .
 
 EXPOSE 8088
 
@@ -24,6 +29,6 @@ EXPOSE 8088
 # PYTHONDONTWRITEBYTECODE is cleared for these commands only: it blocks
 # bytecode *writes*, not *reads*, so images that set it still benefit.
 RUN PYTHONDONTWRITEBYTECODE= .venv/bin/python -m compileall -q $(.venv/bin/python -c "import sysconfig as s; print(s.get_paths()['stdlib'], s.get_paths()['purelib'])") || true; \
-    PYTHONDONTWRITEBYTECODE= .venv/bin/python -m compileall -q -x '[.]venv' .
+    PYTHONDONTWRITEBYTECODE= .venv/bin/python -m compileall -q -x '[.]venv' /app
 
-CMD ["/app/user_agent/.venv/bin/python", "main.py"]
+CMD ["/app/src/agent-framework-agent-with-local-tools-responses/.venv/bin/python", "main.py"]

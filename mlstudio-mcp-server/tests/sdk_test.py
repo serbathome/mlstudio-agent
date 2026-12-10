@@ -8,7 +8,7 @@ load_dotenv()
 
 subscription_id = environ.get("ML_MCP_AZURE_SUBSCRIPTION_ID")
 resource_group = environ.get("ML_MCP_AZURE_RESOURCE_GROUP")
-workspace = environ.get("ML_MCP_AUZRE_ML_WORKSPACE")
+workspace = environ.get("ML_MCP_AZURE_ML_WORKSPACE")
 
 
 ml_client = MLClient(
