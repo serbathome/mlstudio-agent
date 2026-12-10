@@ -1,0 +1,10 @@
+name: people-split
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pip
+  - pip:
+      - mltable==1.6.1
+      - pandas==2.2.3
+      - numpy==1.26.4
