@@ -66,6 +66,19 @@ The agent forwards these settings to the child process. An existing MCP server
 `.env` can also be used for workspace settings when they are not set by the agent.
 Do not commit either `.env` file.
 
+When using `azd ai agent run`, also configure the workspace settings in the
+active local azd environment:
+
+```powershell
+azd env set ML_MCP_AZURE_SUBSCRIPTION_ID "<workspace-subscription-id>"
+azd env set ML_MCP_AZURE_RESOURCE_GROUP "<workspace-resource-group>"
+azd env set ML_MCP_AZURE_ML_WORKSPACE "<workspace-name>"
+```
+
+The service environment in `azure.yaml` takes precedence over `.env`. Unset azd
+workspace settings can be injected as empty strings, which `load_dotenv()` does
+not replace. Restart the agent after changing these settings.
+
 Sign in with `az login`, then start the agent:
 
 ```powershell
@@ -128,6 +141,11 @@ server source are included. The Docker build context is the repository root;
 the Dockerfile remains in the agent source directory. No local Docker engine
 is needed for remote builds. The azd environment must be provisioned for
 container hosting, including an Azure Container Registry.
+
+The azd project name, agent service key, and service `name` are all
+`mlstudio-agent`. Keep the service key and service name aligned
+and retain the service's source-directory `project` path; a second service with
+`project: .` would look for a Dockerfile at the repository root.
 
 Set the three `ML_MCP_*` workspace variables and
 `AZURE_AI_MODEL_DEPLOYMENT_NAME` in the active azd environment before running
